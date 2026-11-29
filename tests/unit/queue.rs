@@ -326,3 +326,43 @@ async fn validates_finish_before_mutating_active_job_and_caps_queue_admission() 
         .unwrap();
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
 }
+
+#[tokio::test]
+async fn reclaims_expired_final_lease_before_rejecting_submission() {
+    let mut broker = Broker::open(None).unwrap();
+    let now = Instant::now();
+    let limit = ACTIVE_LIMIT as u64;
+    broker.queue.job_id = limit;
+    broker.queue.lease_id = u64::from(MAX_ATTEMPTS);
+    broker.queue.jobs.insert(
+        1,
+        running(u64::from(MAX_ATTEMPTS), MAX_ATTEMPTS, now),
+    );
+    for id in 2..=limit {
+        broker.queue.jobs.insert(id, Job {
+            request: request(),
+            phase: Phase::Pending,
+            attempts: 0,
+            last_finish: None,
+            idempotency_key: None,
+        });
+        broker.queue.pending.push_back(id);
+    }
+
+    let app = Router::new()
+        .route("/jobs", post(submit))
+        .route("/jobs/{id}", get(status))
+        .with_state(shared(broker, None));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().unwrap();
+    let accepted = client.post(format!("{base}/jobs")).json(&request()).send().await.unwrap();
+    assert_eq!(accepted.status(), StatusCode::ACCEPTED);
+    assert_eq!(accepted.json::<serde_json::Value>().await.unwrap()["job_id"], limit + 1);
+    let expired = client.get(format!("{base}/jobs/1")).send().await.unwrap();
+    assert_eq!(expired.json::<serde_json::Value>().await.unwrap()["status"], "failed");
+    let full = client.post(format!("{base}/jobs")).json(&request()).send().await.unwrap();
+    assert_eq!(full.status(), StatusCode::TOO_MANY_REQUESTS);
+    server.abort();
+}

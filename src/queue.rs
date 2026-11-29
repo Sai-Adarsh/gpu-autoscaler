@@ -124,6 +124,10 @@ pub(crate) struct Queue {
 }
 
 impl Queue {
+    fn is_full(&self) -> bool {
+        self.jobs.len() - self.history.len() >= ACTIVE_LIMIT
+    }
+
     fn expired(&self, now: Instant) -> impl Iterator<Item = u64> + '_ {
         self.jobs.iter().filter_map(move |(&id, job)| {
             matches!(&job.phase, Phase::Running { expires, .. } if *expires <= now).then_some(id)
@@ -386,8 +390,11 @@ async fn submit(
                 return Ok(accepted_job(id));
             }
         }
-        if broker.queue.jobs.len() - broker.queue.history.len() >= ACTIVE_LIMIT {
-            return Ok((StatusCode::TOO_MANY_REQUESTS, "queue full").into_response());
+        if broker.queue.is_full() {
+            broker.expire()?;
+            if broker.queue.is_full() {
+                return Ok((StatusCode::TOO_MANY_REQUESTS, "queue full").into_response());
+            }
         }
         let id = broker.queue.job_id.checked_add(1)
             .ok_or_else(|| io::Error::other("job IDs exhausted"))?;
