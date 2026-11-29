@@ -46,7 +46,7 @@ QUEUE_STATE_FILE="$HOME/.local/state/gpu-autoscaler/queue.json" cargo run --lock
 
 The broker syncs a replacement snapshot before acknowledging each change. A restart preserves queued jobs, retained results, metrics counters, and the next IDs. It expires outstanding leases and requeues those jobs under the existing retry limit. Delivery is at least once. A worker may still finish inference for a job that another worker receives after restart. The broker returns HTTP 409 for an acknowledgement under the old lease while it retains that job.
 
-Only one broker can open a state file. Keep the directory private because snapshots contain prompts and completions. The broker reserves the sibling files with `.lock` and `.tmp` suffixes and removes any leftover temporary file after acquiring the lock. Use a filesystem that supports advisory locks, atomic renames, and directory sync. The broker refuses to start with an unreadable or inconsistent snapshot.
+Only one broker can open a state file. Keep the directory private because snapshots contain prompts and completions. The broker reserves the sibling files with `.lock` and `.tmp` suffixes and removes any leftover temporary file after acquiring the lock. Use a filesystem that supports advisory locks, atomic renames, and directory sync. The broker refuses to start with an unreadable or inconsistent snapshot. The saved lease counter must agree with current attempts and terminal job counts.
 
 The durable broker admits one request at a time. Requests rejected while it is busy return HTTP 503 with `Retry-After: 1` before touching the queue. A write failure before rename returns HTTP 503 and leaves the committed state intact.
 

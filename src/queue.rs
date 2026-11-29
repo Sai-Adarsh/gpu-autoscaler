@@ -162,12 +162,14 @@ impl Queue {
             return Err(invalid());
         }
         let mut retained_completed = 0;
+        let mut retained_attempts = 0;
         let mut leases = HashSet::new();
         let mut idempotency_keys = HashSet::new();
         for (&id, job) in &self.jobs {
             if id == 0 || id > self.job_id || !job.request.valid() || job.attempts > MAX_ATTEMPTS {
                 return Err(invalid());
             }
+            retained_attempts += u128::from(job.attempts);
             let valid = match &job.phase {
                 Phase::Pending => pending.contains(&id) && job.attempts < MAX_ATTEMPTS,
                 Phase::Running { lease_id, .. } => !pending.contains(&id) && !history.contains(&id)
@@ -198,6 +200,15 @@ impl Queue {
         }
         let retained_failed = history.len() as u64 - retained_completed;
         if retained_completed > self.completed || retained_failed > self.failed {
+            return Err(invalid());
+        }
+        // Evicted failures used every lease attempt. Evicted completions used at least one.
+        let max_attempts = u128::from(MAX_ATTEMPTS);
+        let evicted_completed = u128::from(self.completed - retained_completed);
+        let evicted_failed_attempts = u128::from(self.failed - retained_failed) * max_attempts;
+        let min_leases = retained_attempts + evicted_failed_attempts + evicted_completed;
+        let max_leases = retained_attempts + evicted_failed_attempts + evicted_completed * max_attempts;
+        if !(min_leases..=max_leases).contains(&u128::from(self.lease_id)) {
             return Err(invalid());
         }
         Ok(())
