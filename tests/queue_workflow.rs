@@ -592,3 +592,63 @@ async fn worker_retries_when_upstream_response_exceeds_the_body_limit() {
     assert_eq!(calls.load(Ordering::Relaxed), 2);
     upstream.abort();
 }
+
+#[tokio::test]
+async fn rejects_impossible_recovered_lease_counters() {
+    use std::{io::Read, process::Stdio};
+
+    let files = Files::new();
+    let snapshot = files.0.join("state.json");
+    let mut state = json!({
+        "version": 1,
+        "queue": {
+            "jobs": {"1": {
+                "request": {"prompt": "pending", "prompt_tokens": 1, "max_tokens": 8},
+                "phase": {"status": "pending"},
+                "attempts": 1
+            }},
+            "pending": [1],
+            "history": [],
+            "job_id": 1,
+            "lease_id": 1,
+            "completed": 0,
+            "failed": 0
+        }
+    });
+    for lease_id in [0, u64::MAX] {
+        state["queue"]["lease_id"] = json!(lease_id);
+        fs::write(&snapshot, state.to_string()).unwrap();
+        let mut broker = ChildProcess(
+            Command::new(BIN)
+                .arg("queue")
+                .env("QUEUE_STATE_FILE", &snapshot)
+                .env("QUEUE_LISTEN", "127.0.0.1:0")
+                .env("TOKIO_WORKER_THREADS", "2")
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let exit = timeout(Duration::from_secs(2), async {
+            loop {
+                if let Some(exit) = broker.0.try_wait().unwrap() {
+                    break exit;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("queue started with an impossible lease counter");
+        assert!(!exit.success());
+        let mut stderr = String::new();
+        broker.0.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
+        assert!(stderr.contains("inconsistent queue snapshot"), "{stderr}");
+    }
+
+    state["queue"]["lease_id"] = json!(1);
+    fs::write(&snapshot, state.to_string()).unwrap();
+    let broker = Broker::new();
+    let _queue = broker.start("queue", snapshot.to_str()).await;
+    let lease = broker.post("/claim", Value::Null).await.json::<Value>().await.unwrap();
+    assert_eq!(lease["job_id"], 1);
+    assert_eq!(lease["lease_id"], 2);
+}
