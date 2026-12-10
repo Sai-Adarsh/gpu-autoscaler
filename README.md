@@ -1,4 +1,4 @@
-# Queue based GPU autoscaler
+# Queue-based GPU autoscaler
 
 ## What it is
 
@@ -20,6 +20,6 @@ curl -sS http://127.0.0.1:8080/jobs -H 'Content-Type: application/json' \
 curl -sS http://127.0.0.1:8080/jobs/1
 ```
 
-## Other things
+## Reference
 
-[Deployment and queue reference](docs/reference.md)
+[Queue operation and Kubernetes deployment](docs/reference.md)

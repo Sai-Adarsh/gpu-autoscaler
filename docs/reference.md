@@ -1,4 +1,4 @@
-# Queue based GPU autoscaler
+# Queue-based GPU autoscaler
 
 [Quick start](../README.md). Run commands from the repository root.
 
@@ -31,9 +31,9 @@ The worker retries when the upstream response body exceeds 1 MiB or its completi
 
 Set `INFERENCE_API_KEY` if the upstream requires authentication. On SIGTERM the worker stops taking leases, finishes its active job, and sends the result to the queue. If the worker dies, the lease expires after 100 seconds and the broker requeues the job for up to three total attempts. The broker requires the active lease ID when accepting a result, so a worker with an expired lease cannot complete a reassigned job.
 
-At capacity, the broker processes expired leases before rejecting a new submission with HTTP 429. Jobs with attempts remaining stay in the queue.
+When the queue is full, the broker processes expired leases and checks capacity again. It returns HTTP 429 if the queue is still full. Jobs with attempts remaining stay in the queue.
 
-During drain and normal operation, the worker retries the same finish payload on connection failures and transient HTTP responses, including a busy `503`. It honors `Retry-After` in seconds and spends at most 20 seconds acknowledging a result, bounded by its remaining lease time. A `409` ends the acknowledgement attempt. When a finish response is lost after the broker applied the result, replaying the same lease and outcome returns `204` without changing job state or counters. A different outcome or output conflicts. Retry receipts are cleared on reassignment, and completion receipts last as long as the retained result (the latest 128 terminal jobs).
+During drain and normal operation, the worker retries the same finish payload on connection failures and transient HTTP responses, including a busy `503`. It honors `Retry-After` in seconds and spends at most 20 seconds acknowledging a result, bounded by its remaining lease time. A `409` ends the acknowledgement attempt. When a finish response is lost after the broker applied the result, replaying the same lease and outcome returns `204` without changing job state or counters. Replaying a finish with a different outcome or output returns HTTP 409. Retry receipts are cleared on reassignment, and completion receipts last as long as the retained result (the latest 128 terminal jobs).
 
 ## Persist the queue
 
@@ -44,7 +44,7 @@ mkdir -p "$HOME/.local/state/gpu-autoscaler"
 QUEUE_STATE_FILE="$HOME/.local/state/gpu-autoscaler/queue.json" cargo run --locked -- queue
 ```
 
-The broker syncs a replacement snapshot before acknowledging each change. A restart preserves queued jobs, retained results, metrics counters, and the next IDs. It expires outstanding leases and requeues those jobs under the existing retry limit. Delivery is at least once. A worker may still finish inference for a job that another worker receives after restart. The broker returns HTTP 409 for an acknowledgement under the old lease while it retains that job.
+The broker syncs a replacement snapshot before acknowledging each change. On restart, the broker preserves queued jobs, retained results, metrics counters, and the next IDs. It expires outstanding leases and requeues jobs with attempts remaining. Delivery is at least once. A worker may still finish inference for a job that another worker receives after restart. The broker returns HTTP 409 for an acknowledgement under the old lease while it retains that job.
 
 Only one broker can open a state file. Keep the directory private because snapshots contain prompts and completions. The broker reserves the sibling files with `.lock` and `.tmp` suffixes and removes any leftover temporary file after acquiring the lock. Use a filesystem that supports advisory locks, atomic renames, and directory sync. The broker refuses to start with an unreadable or inconsistent snapshot. The saved lease counter must agree with current attempts and terminal job counts.
 
