@@ -1,4 +1,6 @@
-# Queue-based GPU autoscaler
+<a name="queue-based-gpu-autoscaler"></a>
+
+# GPU autoscaler with a token queue
 
 ## What it is
 
